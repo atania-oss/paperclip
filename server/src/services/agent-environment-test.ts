@@ -382,7 +382,8 @@ export function agentEnvironmentTestService(db: Db, pluginWorkerManager?: Plugin
         },
         leaseId: leaseRecord.lease.id,
         leaseMetadata: leaseMetadataForTarget,
-        lease: leaseRecord.lease,
+        // Native file sync reads remoteCwd from the lease itself.
+        lease: leaseMetadataForTarget ? { ...leaseRecord.lease, metadata: leaseMetadataForTarget } : leaseRecord.lease,
         environmentRuntime,
       });
     } catch (err) {
