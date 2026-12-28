@@ -34,6 +34,18 @@ describe("project discovery result bounds", () => {
     await expect(callProjectTool({ ...input, arguments: arguments_ })).rejects.toThrow();
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it("hides create_project when the instance reserves project creation for the board", () => {
+    vi.stubEnv("PAPERCLIP_AGENT_PROJECT_CREATE", "deny");
+    try {
+      const names = projectToolDefinitions("standard").map(t => t.name);
+      expect(names).not.toContain("create_project");
+      expect(names).toContain("list_projects");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(projectToolDefinitions("standard").map(t => t.name)).toContain("create_project");
+  });
 });
 
 describe("project creation receipt recovery", () => {

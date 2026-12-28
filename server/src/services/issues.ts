@@ -11118,6 +11118,14 @@ export function issueService(db: Db) {
           privacyRootIssueId = issueData.id;
         }
 
+        // Subtasks bill to their parent's cost center unless the caller sets one.
+        const billingParentIssueId = requestedParentId ?? handoffSource?.id ?? null;
+        if (!issueData.billingCode && billingParentIssueId) {
+          const [billingParent] = await tx.select({ billingCode: issues.billingCode }).from(issues)
+            .where(and(eq(issues.id, billingParentIssueId), eq(issues.companyId, companyId)));
+          if (billingParent?.billingCode) issueData.billingCode = billingParent.billingCode;
+        }
+
         if (issueData.projectId) {
           const selectedProject = await tx
             .select({ visibility: projects.visibility })

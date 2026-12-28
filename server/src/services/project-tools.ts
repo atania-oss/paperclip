@@ -5,9 +5,14 @@ import { badRequest } from "../errors.js";
 import { fetchPaperclipApi } from "./paperclip-api-loopback.js";
 
 export const PROJECT_TOOL_NAMES = ["create_project", "list_project_repositories", "list_projects"];
+/** Instance switch: PAPERCLIP_AGENT_PROJECT_CREATE=deny reserves project creation for board users. */
+export function agentProjectCreationDenied() {
+  return process.env.PAPERCLIP_AGENT_PROJECT_CREATE?.trim().toLowerCase() === "deny";
+}
 export function projectToolDefinitions(workMode: string, includeTask = false) {
   return CAPABILITY_SEMANTIC_TOOL_CATALOG.filter(tool =>
     (PROJECT_TOOL_NAMES.includes(tool.operationId) || includeTask && ["create_task", "set_task_title"].includes(tool.operationId))
+    && !(tool.operationId === "create_project" && agentProjectCreationDenied())
     && tool.allowedModes.includes(workMode as "standard"),
   ).map(tool => ({ name: tool.operationId, description: tool.description,
     inputSchema: tool.operationId === "create_project"

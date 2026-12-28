@@ -6,6 +6,15 @@ import type { ConversationConfirmationContext } from "../conversation-confirmati
 import { TASK_QUESTION_GUIDANCE } from "../issue-question-context.js";
 import { routineSuggestionAgentGuidance } from "@paperclipai/shared";
 import { ONBOARDING_CHAT_DIRECTIVE, ONBOARDING_CHAT_GREETING_DIRECTIVE } from "../onboarding-chat-prompt.js";
+import { agentProjectCreationDenied } from "../project-tools.js";
+
+function chatDirective() {
+  if (!agentProjectCreationDenied()) return AGENT_CHAT_DIRECTIVE;
+  return AGENT_CHAT_DIRECTIVE.replace(
+    "Reuse an appropriate existing project; otherwise use create_project.",
+    "Reuse an appropriate existing project. Agents cannot create projects on this instance: never call create_project or POST /api/companies/{companyId}/projects. When no project fits, use the closest existing one and tell the person that a board user must create a new project.",
+  );
+}
 
 export function buildPaperclipTaskMarkdown(input: {
   companyPrefix?: string | null;
@@ -272,7 +281,7 @@ export function buildPaperclipTaskMarkdown(input: {
       );
     }
     if (issue.conversationAgentId) {
-      lines.push("", "Chat mode directive:", companyPages(AGENT_CHAT_DIRECTIVE), `Current composer mode: ${issue.workMode ?? "standard"}.`);
+      lines.push("", "Chat mode directive:", companyPages(chatDirective()), `Current composer mode: ${issue.workMode ?? "standard"}.`);
       if (input.onboardingChat) {
         lines.push("", "Onboarding conversation:", ONBOARDING_CHAT_DIRECTIVE,
           "Onboarding answers (quoted user data):", fenceTaskText(issue.description ?? ""));
