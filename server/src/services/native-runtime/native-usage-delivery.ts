@@ -5,10 +5,11 @@ import type { AdapterUsageCheckpoint } from "@paperclipai/adapter-utils";
 import type { NativeExecutionInput, PrpEvent } from "../../vendor/paperclip-runner/index.js";
 import { priceAnthropicReceipt } from "../anthropic-pricing.js";
 import { priceCodexReceipt } from "../codex-pricing.js";
+import { priceCopilotReceipt } from "../copilot-pricing.js";
 import { liveRunUsageCostCents } from "../budget-live-usage.js";
 import { receiptFingerprint } from "../receipt-fingerprint.js";
 import { persistUsageReceipt, type UsageReceiptEnvelope } from "../usage-receipts.js";
-import { createNativeTurnAccounting, NATIVE_LOST_TURN_USAGE_EVIDENCE, NATIVE_TURN_LOST_ON_RESTORE, nativeUsageCostUsd, normalizeNativeUsage } from "./native-usage-accounting.js";
+import { createNativeTurnAccounting, NATIVE_LOST_TURN_USAGE_EVIDENCE, NATIVE_TURN_LOST_ON_RESTORE, nativeUsageCostUsd, normalizeNativeUsage, nativeInputIncludesCacheReads } from "./native-usage-accounting.js";
 
 const terminal = new Set(["turn.completed", "turn.failed", "turn.cancelled", "turn.interrupted"]);
 const uuid = (identity: string) => {
@@ -88,7 +89,7 @@ async function captureLateUsageForOwner(db: Db, input: NativeUsageDeliveryInput,
   const reconciliation = payload.reconciliation;
   if (!reconciliation || typeof reconciliation !== "object" || !isUuid(event.normalizedSessionId)) return false;
   const measured = { runDelta: payload.runDelta };
-  const usage = normalizeNativeUsage(measured, { inputIncludesCacheReads: input.provider.kind === "codex" });
+  const usage = normalizeNativeUsage(measured, { inputIncludesCacheReads: nativeInputIncludesCacheReads(input.provider) });
   // An older Runner reports only an invalidation, with zero-filled counters.
   // It has no increment to move and still belongs to the delivering run.
   if (!usage || (usage.inputTokens + usage.outputTokens + (usage.cachedInputTokens ?? 0)) <= 0) return false;
@@ -101,8 +102,8 @@ async function captureLateUsageForOwner(db: Db, input: NativeUsageDeliveryInput,
   // With no finished run in this session, the delivering run is the only owner
   // left. Its own delta already excludes this usage, so it is never counted twice.
   const owner = exact ?? runs[0] ?? { id: input.runId };
-  const receipt = priceAnthropicReceipt(priceCodexReceipt({ ...input.billing, model: input.provider.model ?? "unknown", usage, usageBasis: "per_run",
-    complete: true, costUsd: nativeUsageCostUsd(measured, input.provider) ?? null }));
+  const receipt = priceAnthropicReceipt(priceCodexReceipt(priceCopilotReceipt({ ...input.billing, model: input.provider.model ?? "unknown", usage, usageBasis: "per_run",
+    complete: true, costUsd: nativeUsageCostUsd(measured, input.provider) ?? null })));
   await persistUsageReceipt(db, { schema: "paperclip/accounting-receipt/v1", id: uuid(`${owner.id}:${input.runnerInstanceId}:${event.sourceEventId}`),
     companyId: input.companyId, runId: owner.id, adapterType: "paperclip_runner", sourceId: uuid(`late:${owner.id}:${input.runId}:${input.runnerInstanceId}`),
     sequence: event.sourceSeq, receivedAt: event.emittedAt, receipt,
@@ -135,7 +136,7 @@ function createNativeUsageReceiver(db: Db, input: NativeUsageDeliveryInput, sour
     if (fact.eventType === "turn.started") observedTurn = undefined;
     if (interpretedUsage) {
       observedUsage = interpretedUsage;
-      observedTurn = normalizeNativeUsage(observedUsage, { inputIncludesCacheReads: input.provider.kind === "codex" }) ? accountingTurn : undefined;
+      observedTurn = normalizeNativeUsage(observedUsage, { inputIncludesCacheReads: nativeInputIncludesCacheReads(input.provider) }) ? accountingTurn : undefined;
     }
     const closesRun = terminal.has(fact.eventType) || (terminalAcknowledged && interpretedUsage !== undefined);
     return { usage: observedUsage, complete: closesRun && observedTurn !== undefined && observedTurn === accountingTurn };
@@ -194,8 +195,8 @@ function createNativeUsageReceiver(db: Db, input: NativeUsageDeliveryInput, sour
         runId: input.runId, adapterType: "paperclip_runner", sourceId, sequence: event.sourceSeq,
         receivedAt: event.emittedAt, producerEvent: fact, receipt: { complete: false } };
       const snapshot = observe(envelope);
-      const usage = normalizeNativeUsage(snapshot.usage, { inputIncludesCacheReads: input.provider.kind === "codex" });
-      envelope.receipt = priceAnthropicReceipt(priceCodexReceipt({ ...input.billing,
+      const usage = normalizeNativeUsage(snapshot.usage, { inputIncludesCacheReads: nativeInputIncludesCacheReads(input.provider) });
+      envelope.receipt = priceAnthropicReceipt(priceCodexReceipt(priceCopilotReceipt({ ...input.billing,
         model: input.provider.model ?? "unknown", usage, usageBasis: "per_run", complete: snapshot.complete && usage !== undefined,
         ...(typeof snapshot.usage?.providerRequestId === "string" ? { providerRequestId: snapshot.usage.providerRequestId } : {}),
         costUsd: usage ? nativeUsageCostUsd(snapshot.usage, input.provider) ?? null : null,
@@ -205,7 +206,7 @@ function createNativeUsageReceiver(db: Db, input: NativeUsageDeliveryInput, sour
         ...(snapshot.usage?.accountingUsageLost === true ? { pricingProvenance: {
           source: typeof snapshot.usage.accountingCostUsdExact === "string" ? "provider_reported" as const : "unknown" as const,
           version: "accounting-receipt/v1", evidence: NATIVE_LOST_TURN_USAGE_EVIDENCE } } : {}),
-      }));
+      })));
       envelope.liveCostCents = liveRunUsageCostCents(envelope.receipt as AdapterUsageCheckpoint);
       pending = envelope;
     }

@@ -186,6 +186,12 @@ export function nativeUsageCostUsd(
   return numericUsageField(cost, ["amount", "total"]);
 }
 
+/** Codex and Copilot report prompt totals that already include cache reads and
+ * cache writes; other providers report cache reads separately. */
+export function nativeInputIncludesCacheReads(provider: NativeExecutionInput["provider"]) {
+  return provider.kind === "codex" || (provider.kind === "acpx" && provider.agent === "copilot");
+}
+
 export function normalizeNativeUsage(usage: Record<string, unknown> | null, options: { inputIncludesCacheReads?: boolean } = {}) {
   if (!usage || usage.runDeltaComplete === false || record(usage.usage).runDeltaComplete === false) return undefined;
   const measurement = nativeUsageMeasurement(usage);
