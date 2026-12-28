@@ -87,7 +87,11 @@ vi.mock("../api/grokBot", () => ({
   },
 }));
 
-const mockAdaptersApi = vi.hoisted(() => ({ list: vi.fn(async () => [{ type: "codex_local", supportedRunners: ["legacy", "paperclip"], defaultRunner: "legacy" }]) }));
+const mockAdaptersApi = vi.hoisted(() => ({
+  list: vi.fn<() => Promise<Array<{ type: string; supportedRunners: string[]; defaultRunner: string; loaded?: boolean; disabled?: boolean }>>>(
+    async () => [{ type: "codex_local", supportedRunners: ["legacy", "paperclip"], defaultRunner: "legacy" }],
+  ),
+}));
 vi.mock("../api/adapters", () => ({ adaptersApi: mockAdaptersApi }));
 
 vi.mock("../api/environments", () => ({
@@ -189,7 +193,7 @@ vi.mock("../adapters/use-adapter-capabilities", () => ({
 }));
 
 vi.mock("../adapters/use-disabled-adapters", () => ({
-  useDisabledAdaptersSync: () => [],
+  useDisabledAdaptersSync: () => new Set<string>(),
 }));
 
 vi.mock("./MarkdownEditor", () => ({
@@ -1486,6 +1490,70 @@ describe("AgentConfigForm environment selector", () => {
       await flushReact();
       expect(result.container.textContent).toContain("New token model");
     } finally { accountList.mockRestore(); reconnect.mockRestore(); }
+  });
+
+  it("switches an existing Claude agent to Copilot with a shared connection and a discovered model", async () => {
+    mockAdaptersApi.list.mockResolvedValue([{ type: "paperclip_runner", loaded: true, disabled: false, supportedRunners: ["legacy"], defaultRunner: "legacy" }]);
+    const connection = {
+      id: "00000000-0000-4000-8000-000000000001", grantId: "00000000-0000-4000-8000-000000000002",
+      companyId: "company-1", provider: "github", method: "api_key", name: "GHE Copilot",
+      ownership: "shared", isDefault: false, status: "connected",
+    } as const;
+    const binding = { mode: "shared", provider: "github", method: "api_key", connectionId: connection.id, grantId: connection.grantId };
+    const accountList = vi.spyOn(aiConnectionsApi, "list").mockResolvedValue({ currentUserId: "you", canManageConnections: true, connections: [connection] });
+    mockAgentsApi.adapterModels.mockImplementation(async (_company, type, options) =>
+      type === "paperclip_runner" && options?.aiConnection?.connectionId === connection.id
+        ? [{ id: "claude-opus-5-5", label: "Copilot test model" }]
+        : []);
+    try {
+      const result = await renderForm([], {
+        adapterType: "paperclip_runner",
+        adapterConfig: { provider: "acpx", acpxAgent: "claude", model: "claude-opus-5-5" },
+        runtimeConfig: { aiConnection: { mode: "responsible_user", provider: "anthropic", method: "subscription" } },
+      }, { showAdapterTypeField: true });
+      roots.push(result.root);
+      const harness = result.container.querySelector('[aria-label="Harness"]');
+      await clickElement(harness);
+      const option = document.querySelector('[role="option"][data-value="copilot_runtime"]');
+      expect(option).not.toBeNull();
+      await clickElement(option);
+      expect(harness?.textContent).toContain("GitHub Copilot");
+      expect(result.container.querySelector('[aria-label="ACP agent"]')).toBeNull();
+      expect(result.container.querySelector('[aria-label="Model"]')?.textContent).not.toContain("claude-opus-5-5");
+      expect(mockAgentsApi.adapterModels.mock.calls.some(call => call[2]?.acpxAgent === "copilot")).toBe(false);
+
+      const trigger = result.container.querySelector('[role="combobox"][aria-label="Connection"]');
+      expect(trigger).not.toBeNull();
+      await act(async () => {
+        trigger!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      });
+      await flushReact();
+      const shared = [...document.querySelectorAll('[role="option"]')].find(entry => entry.textContent?.includes("GHE Copilot"));
+      expect(shared).toBeDefined();
+      await clickElement(shared);
+      await vi.waitFor(() => expect(mockAgentsApi.adapterModels).toHaveBeenLastCalledWith("company-1", "paperclip_runner", expect.objectContaining({
+        provider: "acpx", acpxAgent: "copilot", aiConnection: binding, agentId: "agent-1",
+      })));
+      await clickElement(result.container.querySelector('[aria-label="Model"]'));
+      const model = [...document.querySelectorAll('[role="option"]')].find(entry => entry.textContent?.includes("Copilot test model"));
+      expect(model).toBeDefined();
+      await clickElement(model);
+      await clickByText(result.container, "Save");
+      expect(result.onSave).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        adapterType: "paperclip_runner",
+        adapterConfig: expect.objectContaining({ provider: "acpx", acpxAgent: "copilot", model: "claude-opus-5-5" }),
+        runtimeConfig: expect.objectContaining({ aiConnection: binding }),
+      }));
+    } finally { accountList.mockRestore(); }
+  });
+
+  it("does not offer Copilot when the underlying runner is disabled", async () => {
+    mockInstanceSettingsApi.getExperimental.mockResolvedValue({ enableNativeRunner: true });
+    mockAdaptersApi.list.mockResolvedValue([{ type: "paperclip_runner", loaded: true, disabled: true, supportedRunners: ["legacy"], defaultRunner: "legacy" }]);
+    const result = await renderForm([], {}, { showAdapterTypeField: true });
+    roots.push(result.root);
+    await clickElement(result.container.querySelector('[aria-label="Harness"]'));
+    expect(document.querySelector('[role="option"][data-value="copilot_runtime"]')).toBeNull();
   });
 
   it("renders GPT-6 Astra and its model-specific reasoning efforts", async () => {
